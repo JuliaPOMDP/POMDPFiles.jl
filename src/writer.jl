@@ -43,8 +43,20 @@ function numericprint(io::IO, pomdp::POMDP)
         aidx = actionindex(pomdp, a) -1
         println(io, "T: $(aidx)")
         for s=_states
-            T = transition(pomdp, s, a)
-            Trow = join([pdf(T, sp) for sp=_states], " ")
+            if isterminal(pomdp, s)
+                # Terminal states have value zero by definition (POMDPs.jl
+                # contract: no actions are taken in them and no further
+                # reward accrues), so encode them as absorbing with a
+                # self-loop. An all-zero row is rejected by pomdp-solve's
+                # parser (every T row must sum to 1), and writing the
+                # model's own transitions would let value keep accruing
+                # past termination. See JuliaPOMDP/POMDPFiles.jl#5 and
+                # JuliaPOMDP/POMDPSolve.jl#15.
+                Trow = join([sp == s ? "1.0" : "0.0" for sp=_states], " ")
+            else
+                T = transition(pomdp, s, a)
+                Trow = join([pdf(T, sp) for sp=_states], " ")
+            end
             println(io, Trow)
         end
         println(io)
@@ -66,7 +78,8 @@ function numericprint(io::IO, pomdp::POMDP)
         sidx = stateindex(pomdp, s) - 1
         spidx = stateindex(pomdp, sp) - 1
         oidx = obsindex(pomdp, o) - 1
-        r = reward(pomdp, s, a, sp, o)
+        # No reward accrues from a terminal state (see the T loop above).
+        r = isterminal(pomdp, s) ? 0.0 : reward(pomdp, s, a, sp, o)
         println(io, "R: $(aidx) : $(sidx) : $(spidx) : $(oidx) $(r)")
     end
 
@@ -107,10 +120,18 @@ function symbolicprint(
     println(io, "# TRANSITIONS")
     println(io, "T: * : * : * 0.0")
     for a=_actions, s=_states, sp=_states
-        T = transition(pomdp, s, a)
-		if pdf(T, sp) > 0.
-        	println(io, "T: $(aname(a)) : $(sname(s)) : $(sname(sp)) : $(pdf(T, sp))")
-		end
+        if isterminal(pomdp, s)
+            # Absorbing self-loop (see numericprint): the only nonzero
+            # transition out of a terminal state is back to itself.
+            if sp == s
+                println(io, "T: $(aname(a)) : $(sname(s)) : $(sname(sp)) : 1.0")
+            end
+        else
+            T = transition(pomdp, s, a)
+            if pdf(T, sp) > 0.
+                println(io, "T: $(aname(a)) : $(sname(s)) : $(sname(sp)) : $(pdf(T, sp))")
+            end
+        end
     end
     println(io)
 
@@ -129,6 +150,8 @@ function symbolicprint(
     println(io, "# REWARDS")
     println(io, "R: * : * : * : * 0.0")
     for a=_actions, s=_states, sp=_states, o=_observations
+        # No reward accrues from a terminal state (see the T section above).
+        isterminal(pomdp, s) && continue
         r = reward(pomdp, s, a, sp, o)
 		if r != 0
         	println(io, "R: $(aname(a)) : $(sname(s)) : $(sname(sp)) : $(oname(o)) $(r)")
